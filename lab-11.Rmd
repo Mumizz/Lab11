@@ -1,7 +1,7 @@
 ---
 title: "Lab 11 - Grading the professor, Pt. 2"
-author: "Insert your name here"
-date: "Insert date here"
+author: "Barbara Mu"
+date: "Mar-29, 2026"
 output: github_document
 ---
 
@@ -13,24 +13,269 @@ library(tidymodels)
 library(openintro)
 ```
 
+```{r}
+library(readxl)
+library(titanic)
+
+titanic3 <- read_excel("data/titanic3.xls",
+    col_types = c("numeric", "numeric", "text",
+        "text", "numeric", "numeric", "numeric",
+        "text", "numeric", "text", "text",
+        "text", "text", "text"))
+
+
+data("titanic_train")
+data("titanic_test")
+```
+
+```{r}
+# Rename columns to lowercase
+names(titanic3) <- names(titanic3) %>% tolower()
+names(titanic_train) <- names(titanic_train) %>% tolower()
+names(titanic_test) <- names(titanic_test) %>% tolower()
+
+# Convert pclass to factor
+
+titanic_train <- titanic_train %>%
+  mutate(pclass_ord = factor(pclass, ordered = TRUE, levels = c(3, 2, 1)))
+
+titanic_test <- titanic_test %>%
+  mutate(pclass_ord = factor(pclass, ordered = TRUE, levels = c(3, 2, 1)))
+
+titanic3 <- titanic3 %>%
+  mutate(pclass_ord = factor(pclass, ordered = TRUE, levels = c(3, 2, 1)))
+```
+
+```{r}
+glimpse(titanic3)
+summary(titanic3)
+```
+
 ## Exercise 1
 
-*Provide your answer here.*  
-Add code chunks as needed. Ensure code chunks are properly labeled without spaces.
+### 1.1 Fitting a model on full data.
 
 ```{r exercise1_code}
-# Add your R code here
+m_apparent <- glm(survived ~ sex + pclass, data = titanic3, family = binomial)
+summary(m_apparent)
 ```
+### 1.2 Generate predictions
+
+```{r}
+p_apparent <- predict(m_apparent, type = "response")
+p_apparent
+```
+### 1.3 Convert probabilities to decisions
+
+```{r}
+d_apparent <- ifelse(p_apparent > 0.5, 1, 0)
+d_apparent
+```
+### 1.4 Compute apparent accuracy
+
+```{r}
+acc_apparent <- mean(d_apparent == titanic3$survived, na.rm = TRUE)
+acc_apparent
+```
+
+### 1.5 Reflection 
+1. Since the model has seen the outcomes and adjusted its coefficients to fit this specific dataset as closely as it can. Because of this, apparent accuracy measures how well the model memorized the past, rather than how well it can generalize to predict unseen future data.
+2. An analogy I have is - imagine I am doing a test with 10 math problems that I have already done before, so I simply memorize all answers to those exact questions. If the test turns out to be that exact same questions, my score will be 100%. However, the score doesn't show how much I actually understand the underlying math concepts (true performance); it is a misleading good results, since I likely get a much lower score, if I am given a test with completely new problems. 
 
 ## Exercise 2
 
-*Provide your answer here.*  
-Add code chunks as needed.
-
+### 2.1 
 ```{r exercise2_code}
-# Add your R code here
+m_split <- glm(survived ~ sex + pclass, data = titanic_train, family = binomial)
+m_split
 ```
 
-## Additional Exercises
+### 2.2
+```{r}
+p_train <- predict(m_split, type = "response")
+yhat_train <- ifelse(p_train > 0.5, 1, 0)
 
-*Repeat the format above for additional exercises.*
+acc_train <- mean(yhat_train == titanic_train$survived, na.rm = TRUE)
+acc_train
+```
+
+### 2.3
+```{r}
+p_test <- predict(m_split, newdata = titanic_test, type = "response")
+yhat_test <- ifelse(p_test > 0.5, 1, 0)
+
+acc_test <- mean(yhat_test == titanic_test$survived, na.rm = TRUE)
+acc_test
+```
+
+### 2.4 
+1. 'acc_train' is larger, since we need to ensure the model has sufficient examples to learn and recognize complex, underlying patterns, which reduces overfitting and improves generalization to new data. In this way, a larger training data generally leads to better model performance on unseen data (test). 
+
+2. Lloyd’s needs are something of the model performance on test data (how well it predicts future passengers). An insurance company doesn't survive by simply explaining disasters that already happened; they need to accurately quantify the risk of future, unseen events before the ship even leaves the dock so they can price their policies correctly.
+
+3. No, it wouldn't invalidate the logic at all. If acc_test is higher, it usually just means we got a bit lucky due to randomness, and our train and test split just happened to assign a highly predictable group of passengers to the test set or a noisy, messy group to the training set. 
+
+## Exercise 3
+### 3.1 
+
+```{r}
+set.seed(11)
+
+titanic_cv <- titanic3 %>%
+  filter(!is.na(survived), !is.na(sex), !is.na(pclass)) %>%
+  mutate(fold = sample(rep(1:10, length.out = n())))
+
+titanic_cv %>% count(fold)
+```
+
+### 3.2 
+```{r}
+cv_results <- data.frame(fold = sort(unique(titanic_cv$fold)), accuracy = NA_real_)
+
+for (j in cv_results$fold) {
+
+  train_j <- titanic_cv %>% filter(fold != j)
+  test_j  <- titanic_cv %>% filter(fold == j)
+
+  m_j <- glm(
+    formula = survived ~ sex + pclass,
+    data = train_j,
+    family = binomial
+  )
+
+  p_j <- predict(m_j, newdata = test_j, type = "response")
+  yhat_j <- ifelse(p_j > 0.5, 1, 0)
+
+  cv_results$accuracy[cv_results$fold == j] <- mean(yhat_j == test_j$survived, na.rm = TRUE)
+}
+
+cv_results %>% arrange(fold)
+```
+
+### 3.3 
+
+```{r}
+cv_mean <- mean(cv_results$accuracy)
+cv_sd   <- sd(cv_results$accuracy)
+cv_min  <- min(cv_results$accuracy)
+cv_max  <- max(cv_results$accuracy)
+
+c(cv_mean = cv_mean, cv_sd = cv_sd, cv_min = cv_min, cv_max = cv_max)
+```
+
+### 3.4
+```{r}
+ggplot(cv_results, aes(x = factor(fold), y = accuracy)) +
+  geom_col(fill = "steelblue") +
+  geom_hline(yintercept = mean(cv_results$accuracy), linetype = "dashed", color = "red") +
+  labs(
+    title = "10-Fold Cross Validation: Accuracy by Fold",
+    x = "Fold",
+    y = "Accuracy"
+  ) +
+  theme_minimal()
+```
+
+### 3.5 
+1. acc_apparent evaluate the model on the same data it used to learn, which means it gets to captialize on the specific random noise and features of that single dataset. cv_mean, on this other hand, is the average of 10 out-of-sample tests. It evaluates how well the model predicts data it has never seen before. Because predicting the future is inherently harder than memorizing the past, the cross-validation acc is naturally lower but more honest. 
+
+2. While cv_mean tells us the average expected performance, cv_sd tells us about the stability or variability of your model. If cv_sd is high, it means our model's accuracy swings wildly depending on exactly which passengers happen to be in the training vs. test sets. A low cv_sd gives us confidence that the model performs consistently regardless of how the data is shuffled.
+
+3. We should report cv_mean. As we saw in Part 2, a single acc_test is highly vulnerable to the "lucky/unlucky split" problem. It relies on just one alternate timeline. cv_mean averages the results across 10 different timelines, smoothing out the randomness of how the data was split. It is a much more robust, reliable, and trustworthy estimate to hand to a business stakeholder.
+
+
+## Exercise 4
+
+```{r}
+set.seed(42)
+titanic3_clean <- titanic3 %>% filter(!is.na(survived), !is.na(sex), !is.na(pclass))
+test_idx <- sample(nrow(titanic3_clean), size = floor(0.2 * nrow(titanic3_clean)))
+titanic3_train <- titanic3_clean[-test_idx, ]
+titanic3_test  <- titanic3_clean[test_idx, ]
+m_split3 <- glm(survived ~ sex + pclass, data = titanic3_train, family = binomial)
+p_test3  <- predict(m_split3, newdata = titanic3_test, type = "response")
+```
+
+### 4.1
+```{r}
+cutoffs <- c(0.3, 0.5, 0.7)
+
+cutoff_results <- data.frame(
+  cutoff = cutoffs,
+  accuracy = NA_real_
+)
+
+for(i in seq_along(cutoffs)) {
+
+  c0 <- cutoffs[i]
+
+  yhat_c <- ifelse(p_test3 > c0, 1, 0)
+  cutoff_results$accuracy[i] <- mean(yhat_c == titanic3_test$survived, na.rm = TRUE)
+
+}
+
+cutoff_results
+```
+
+### 4.2
+```{r}
+cutoffs_fine <- seq(0.1, 0.9, by = 0.05)
+
+cutoff_results_fine <- data.frame(
+  cutoff = cutoffs_fine,
+  accuracy = NA_real_
+)
+
+for (i in seq_along(cutoffs_fine)) {
+  c0 <- cutoffs_fine[i]
+  yhat_c <- ifelse(p_test3 > c0, 1, 0)
+  cutoff_results_fine$accuracy[i] <- mean(yhat_c == titanic3_test$survived, na.rm = TRUE)
+}
+
+ggplot(cutoff_results_fine, aes(x = cutoff, y = accuracy)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Test Accuracy Across Probability Cutoffs",
+    x = "Cutoff",
+    y = "Accuracy"
+  ) +
+  theme_minimal()
+```
+
+### 4.3
+1. Based on the plot, accuracy peaks around a cutoff of 0.5. Below that, predicting nearly everyone as a survivor inflates false positives and hurts accuracy; above it, predicting nearly everyone as non-survivor inflates false negatives. The middle range captures the best balance of correct predictions under this symmetric metric.
+
+2. Accuracy is a poor criterion for underwriting because it treats all errors as equally costly. In the titanic context (and insurance more broadly), a false positive that predicts survival for someone who actually dies, means Lloyd's under-prices the risk and pays out an unexpected claim. A false negative that predicts death for someone who survives, means over-pricing, which loses the customer but costs Lloyd's nothing financially. These two errors have very different consequences, so optimizing the cutoff to maximize accuracy ignores the asymmetry entirely.
+
+3. A better metric here would be sensitivity (true positive rate) weighted against a cost ratio or simply an expected cost metric that assigns a dollar penalty to each error type. Alternatively, specificity alone could be used if Lloyd's cares most about correctly identifying non-survivors (i.e., avoiding under-priced high-risk policies). Any of these would let the cutoff decision reflect the actual financial stakes rather than raw prediction counts.
+
+## Exercise 5
+
+
+## Exercise 6 
+
+
+## Exercise 7
+
+
+## Exercise 8
+
+
+## Exercise 9
+
+
+## Exercise 10 
+
+
+## Exercise 11
+
+
+
+## Exercise 12
+
+
+## Exercise 13
+
+
+## Exercise 14
